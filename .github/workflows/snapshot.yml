@@ -1,0 +1,76 @@
+name: Snapshot und Seite
+
+on:
+  schedule:
+    # Werktags stündlich 07:00 bis 18:00 Zürich. GitHub-Cron läuft in UTC:
+    # 06 bis 17 UTC entspricht im Winter (MEZ) 07 bis 18 Uhr, im Sommer (MESZ) 08 bis 19 Uhr.
+    - cron: '0 6-17 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    name: Daten holen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Kurse abrufen
+        run: node scripts/fetch-snapshot.mjs
+      - name: Snapshot prüfen
+        run: node scripts/check-snapshot.mjs
+      - name: snapshot.json committen
+        run: |
+          if git diff --quiet -- src/data/snapshot.json; then
+            echo "Keine Änderung."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/snapshot.json
+          git commit -m "Datenstand $(TZ=Europe/Zurich date '+%d.%m.%Y %H:%M')"
+          git push
+
+  build:
+    name: Bauen und veröffentlichen
+    needs: snapshot
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - run: git pull --ff-only
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -p tsconfig.json --noEmit
+      - run: npm test
+      - run: npm run build
+      - name: dist/site zusammenstellen
+        run: |
+          mkdir -p dist/site
+          cp dist/index.html dist/site/index.html
+          cp src/data/snapshot.json dist/site/snapshot.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
