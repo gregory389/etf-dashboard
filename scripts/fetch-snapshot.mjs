@@ -14,18 +14,61 @@ const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo
 const errors = [];
 let fetched = 0;
 
+// Yahoo drosselt Rechenzentrums-IPs (z. B. GitHub Actions) mit HTTP 429, wenn keine Sitzung besteht.
+// Deshalb einmal Cookie und Crumb holen, bei jeder Anfrage mitsenden und bei 429 mit Pause erneut versuchen.
+let session = null;
+let sessionTried = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function ensureSession() {
+  if (sessionTried) return session;
+  sessionTried = true;
+  try {
+    const r = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+    let cookie = (r.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
+    if (!cookie) {
+      const r2 = await fetch('https://finance.yahoo.com/', { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      cookie = (r2.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
+    }
+    for (const host of HOSTS) {
+      const c = await fetch(host + '/v1/test/getcrumb', { headers: { 'User-Agent': UA, Cookie: cookie }, signal: AbortSignal.timeout(15000) });
+      if (c.ok) {
+        const crumb = (await c.text()).trim();
+        if (crumb && !crumb.includes('<')) {
+          session = { cookie, crumb };
+          return session;
+        }
+      }
+    }
+    if (cookie) session = { cookie, crumb: null };
+  } catch (e) {
+    console.log(`Hinweis: keine Yahoo-Sitzung (${e.message}); versuche ohne.`);
+  }
+  return session;
+}
+
 async function getJson(pathAndQuery, headers = {}) {
+  const s = await ensureSession();
+  let q = pathAndQuery;
+  if (s?.crumb && !q.includes('crumb=')) q += (q.includes('?') ? '&' : '?') + 'crumb=' + encodeURIComponent(s.crumb);
   let last;
-  for (const host of HOSTS) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const host = HOSTS[attempt % HOSTS.length];
     try {
-      const res = await fetch(host + pathAndQuery, {
-        headers: { 'User-Agent': UA, Accept: 'application/json', ...headers },
+      const res = await fetch(host + q, {
+        headers: { 'User-Agent': UA, Accept: 'application/json', ...(s?.cookie ? { Cookie: s.cookie } : {}), ...headers },
         signal: AbortSignal.timeout(20000),
       });
+      if (res.status === 429) {
+        last = new Error('HTTP 429');
+        await sleep(2000 * (attempt + 1) + Math.random() * 1000);
+        continue;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (e) {
       last = e;
+      if (attempt % HOSTS.length === HOSTS.length - 1) await sleep(500);
     }
   }
   throw last;
@@ -35,6 +78,7 @@ const day = (ts, tz) => new Date(ts * 1000).toLocaleDateString('sv-SE', { timeZo
 const iso = (ts) => new Date(ts * 1000).toISOString();
 
 async function chart(symbol, range, interval) {
+  await sleep(300); // schont das Limit des Anbieters
   const q = `/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}&includePrePost=false`;
   const j = await getJson(q);
   const r = j?.chart?.result?.[0];
@@ -102,18 +146,12 @@ async function news(symbol) {
 }
 
 async function crumb() {
-  try {
-    const r = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
-    const cookie = (r.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
-    const c = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
-      headers: { 'User-Agent': UA, Cookie: cookie }, signal: AbortSignal.timeout(15000),
-    });
-    if (!c.ok) throw new Error(`HTTP ${c.status}`);
-    return { crumb: await c.text(), cookie };
-  } catch (e) {
-    errors.push(`Kalender: Anmeldung bei Yahoo nicht möglich (${e.message})`);
+  const s = await ensureSession();
+  if (!s?.crumb) {
+    errors.push('Kalender: Anmeldung bei Yahoo nicht möglich');
     return null;
   }
+  return s;
 }
 
 async function calendar() {
