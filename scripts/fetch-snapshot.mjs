@@ -36,6 +36,7 @@ async function ensureSession() {
         const crumb = (await c.text()).trim();
         if (crumb && !crumb.includes('<')) {
           session = { cookie, crumb };
+          console.log('Yahoo-Sitzung mit Crumb aufgebaut.');
           return session;
         }
       }
@@ -118,6 +119,7 @@ async function fullSeries(key, name, symbol, note, prev, currencyFallback) {
     const intra = await chart(symbol, '1d', '5m').catch(() => ({ points: [] }));
     if (daily.points.length < 2) throw new Error('zu wenige Datenpunkte');
     fetched++;
+    console.log(`ok   ${symbol}: ${daily.points.length} Tageskurse bis ${daily.points[daily.points.length - 1].d}`);
     return {
       key, name, symbol, note,
       currency: daily.currency ?? currencyFallback ?? 'USD',
@@ -125,6 +127,7 @@ async function fullSeries(key, name, symbol, note, prev, currencyFallback) {
     };
   } catch (e) {
     errors.push(`${name} (${symbol}): ${e.message}`);
+    console.log(`fehl ${symbol}: ${e.message}`);
     return prev ?? null;
   }
 }
