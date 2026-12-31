@@ -258,6 +258,11 @@ async function main() {
     calendar: cal ?? prev?.calendar ?? [],
     errors,
   };
+  if (fetched === 0 && prev) {
+    console.log('Kein einziger Abruf erfolgreich: snapshot.json bleibt unverändert.');
+    for (const e of errors.slice(0, 5)) console.log('  - ' + e);
+    return;
+  }
   await writeFile(OUT, JSON.stringify(snapshot) + '\n');
   const ok = Object.values(etfs).filter((e) => e.series).length;
   console.log(`snapshot.json geschrieben: ${ok}/4 Fonds, ${Object.keys(series).length} Indizes, ${Object.keys(fx).length} Wechselkurse, ${errors.length} Fehler`);

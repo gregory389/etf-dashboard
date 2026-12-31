@@ -6,6 +6,9 @@ on:
     # 06 bis 17 UTC entspricht im Winter (MEZ) 07 bis 18 Uhr, im Sommer (MESZ) 08 bis 19 Uhr.
     - cron: '0 6-17 * * 1-5'
   workflow_dispatch:
+  # Neuer Stand von aussen (z. B. geplante Aufgabe, die snapshot.json committet) oder Codeänderung: neu bauen
+  push:
+    branches: [main]
 
 permissions:
   contents: write
@@ -19,6 +22,7 @@ concurrency:
 jobs:
   snapshot:
     name: Daten holen
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +50,7 @@ jobs:
   build:
     name: Bauen und veröffentlichen
     needs: snapshot
+    if: ${{ !cancelled() && (needs.snapshot.result == 'success' || needs.snapshot.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
