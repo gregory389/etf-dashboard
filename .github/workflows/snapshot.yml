@@ -1,10 +1,7 @@
 name: Snapshot und Seite
 
 on:
-  schedule:
-    # Werktags stündlich 07:00 bis 18:00 Zürich. GitHub-Cron läuft in UTC:
-    # 06 bis 17 UTC entspricht im Winter (MEZ) 07 bis 18 Uhr, im Sommer (MESZ) 08 bis 19 Uhr.
-    - cron: '0 6-17 * * 1-5'
+  # Kein Zeitplan: Yahoo sperrt GitHub-Server (HTTP 429). Neue Kurse kommen per Commit von aussen.
   workflow_dispatch:
   # Neuer Stand von aussen (z. B. geplante Aufgabe, die snapshot.json committet) oder Codeänderung: neu bauen
   push:
